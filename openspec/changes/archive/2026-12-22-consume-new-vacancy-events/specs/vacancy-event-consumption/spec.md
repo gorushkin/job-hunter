@@ -1,3 +1,7 @@
+## Purpose
+
+Определяет чтение новых событий вакансий из JetStream, их диагностическое логирование и подтверждение через отдельный durable consumer `job-hunter`.
+
 ## ADDED Requirements
 
 ### Requirement: Чтение новых событий через собственный durable consumer
