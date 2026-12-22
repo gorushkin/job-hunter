@@ -5,7 +5,12 @@ services:
     image: ${JOB_HUNTER_IMAGE:?Set JOB_HUNTER_IMAGE}
     environment:
       NATS_URL: ${NATS_URL:-nats://nats:4222}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN}
+      ADMIN_USER_ID: ${ADMIN_USER_ID:?Set ADMIN_USER_ID}
+      DATA_DIR: /app/data
       PORT: 3000
+    volumes:
+      - activation:/app/data
     networks:
       - app
     restart: unless-stopped
@@ -20,3 +25,6 @@ networks:
   app:
     name: ${APP_NETWORK:-timeweeb}
     external: true
+
+volumes:
+  activation:

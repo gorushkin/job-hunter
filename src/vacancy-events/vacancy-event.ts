@@ -4,7 +4,23 @@ export type VacancyEventSummary = {
   schemaVersion: 1;
   occurredAt: string;
   vacancyId: string;
+  title: string | null;
+  externalUrl: string;
+  sourceCreatedAt: string | null;
+  lastChangedAt: string | null;
+  workFormats: string[] | null;
 };
+
+function nullableText(value: unknown, name: string): string | null {
+  if (value !== null && typeof value !== 'string') throw new Error(`Invalid vacancy.${name}`);
+  return value;
+}
+
+function nullableDate(value: unknown, name: string): string | null {
+  const text = nullableText(value, name);
+  if (text !== null && !Number.isFinite(Date.parse(text))) throw new Error(`Invalid vacancy.${name}`);
+  return text;
+}
 
 export function parseVacancyEvent(value: unknown): VacancyEventSummary {
   if (typeof value !== 'object' || value === null) {
@@ -26,11 +42,21 @@ export function parseVacancyEvent(value: unknown): VacancyEventSummary {
   if (typeof event.vacancy !== 'object' || event.vacancy === null || typeof (event.vacancy as Record<string, unknown>).id !== 'string') {
     throw new Error('Invalid vacancy.id');
   }
+  const vacancy = event.vacancy as Record<string, unknown>;
+  if (typeof vacancy.externalUrl !== 'string') throw new Error('Invalid vacancy.externalUrl');
+  if (vacancy.workFormats !== null && (!Array.isArray(vacancy.workFormats) || !vacancy.workFormats.every((item) => typeof item === 'string'))) {
+    throw new Error('Invalid vacancy.workFormats');
+  }
   return {
     eventId: event.eventId,
     type: event.type,
     schemaVersion: 1,
     occurredAt: event.occurredAt,
-    vacancyId: (event.vacancy as { id: string }).id,
+    vacancyId: vacancy.id as string,
+    title: nullableText(vacancy.title, 'title'),
+    externalUrl: vacancy.externalUrl,
+    sourceCreatedAt: nullableDate(vacancy.sourceCreatedAt, 'sourceCreatedAt'),
+    lastChangedAt: nullableDate(vacancy.lastChangedAt, 'lastChangedAt'),
+    workFormats: vacancy.workFormats as string[] | null,
   };
 }

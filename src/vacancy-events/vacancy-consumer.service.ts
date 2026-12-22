@@ -12,6 +12,7 @@ import {
   type JsMsg,
 } from '@nats-io/jetstream';
 import { parseVacancyEvent } from './vacancy-event.js';
+import { TelegramVacancyBot } from '../telegram/telegram-vacancy-bot.service.js';
 
 const STREAM = 'VACANCIES';
 const DURABLE = 'job-hunter-vacancies';
@@ -49,7 +50,11 @@ export function readNatsUrl(value: string | undefined): string {
   return value;
 }
 
-export function logAndAck(message: Pick<JsMsg, 'json' | 'subject' | 'ack'>, logger: Pick<Logger, 'log' | 'error'>): void {
+export async function logAndAck(
+  message: Pick<JsMsg, 'json' | 'subject' | 'ack'>,
+  logger: Pick<Logger, 'log' | 'error'>,
+  handle: (event: ReturnType<typeof parseVacancyEvent>) => Promise<void> = async () => {},
+): Promise<void> {
   try {
     const event = parseVacancyEvent(message.json<unknown>());
     if (message.subject !== event.type) throw new Error('Subject does not match event type');
@@ -60,6 +65,7 @@ export function logAndAck(message: Pick<JsMsg, 'json' | 'subject' | 'ack'>, logg
       occurredAt: event.occurredAt,
       subject: message.subject,
     }));
+    await handle(event);
     message.ack();
   } catch (error) {
     logger.error(`Vacancy event rejected: ${error instanceof Error ? error.message : String(error)}`);
@@ -76,6 +82,8 @@ export class VacancyConsumerService implements OnModuleInit, OnModuleDestroy {
   private worker: Promise<void> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private wakeRetry: (() => void) | null = null;
+
+  constructor(private readonly telegram: TelegramVacancyBot) {}
 
   onModuleInit(): void {
     this.running = true;
@@ -132,7 +140,7 @@ export class VacancyConsumerService implements OnModuleInit, OnModuleDestroy {
     this.messages = messages;
     for await (const message of messages) {
       if (!this.running) break;
-      logAndAck(message, this.logger);
+      await logAndAck(message, this.logger, (event) => this.telegram.handle(event));
     }
   }
 

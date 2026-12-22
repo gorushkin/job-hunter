@@ -7,7 +7,7 @@ const event = {
   type: 'vacancy.discovered',
   schemaVersion: 1,
   occurredAt: '2026-12-21T18:00:00.000Z',
-  vacancy: { id: '0f6a1e4a-8c5f-4ef1-9f0e-0d1e7a2b3c4d', title: 'Developer' },
+  vacancy: { id: '0f6a1e4a-8c5f-4ef1-9f0e-0d1e7a2b3c4d', title: 'Developer', externalUrl: 'https://hh.ru/vacancy/123', sourceCreatedAt: null, lastChangedAt: null, workFormats: ['REMOTE'] },
 };
 
 describe('vacancy event handling', () => {
@@ -18,7 +18,7 @@ describe('vacancy event handling', () => {
     expect(() => parseVacancyEvent({ ...event, vacancy: {} })).toThrow('Invalid vacancy.id');
   });
 
-  it('logs before acknowledging and omits the vacancy snapshot', () => {
+  it('logs and delivers before acknowledging and omits the vacancy snapshot', async () => {
     const calls: string[] = [];
     const message = {
       json: () => event,
@@ -29,17 +29,30 @@ describe('vacancy event handling', () => {
       log: (value: string) => { calls.push('log'); expect(value).toContain(event.eventId); expect(value).not.toContain('Developer'); },
       error: vi.fn(),
     };
-    logAndAck(message, logger);
-    expect(calls).toEqual(['log', 'ack']);
+    await logAndAck(message, logger, async () => { calls.push('send'); });
+    expect(calls).toEqual(['log', 'send', 'ack']);
     expect(logger.error).not.toHaveBeenCalled();
   });
 
-  it('does not acknowledge malformed messages', () => {
+  it('does not acknowledge malformed messages', async () => {
     const ack = vi.fn();
     const error = vi.fn();
-    logAndAck({ json: () => ({ ...event, schemaVersion: 2 }), subject: event.type, ack }, { log: vi.fn(), error });
+    await logAndAck({ json: () => ({ ...event, schemaVersion: 2 }), subject: event.type, ack }, { log: vi.fn(), error });
     expect(ack).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledWith(expect.stringContaining('Unsupported schemaVersion'));
+  });
+
+  it('does not acknowledge a Telegram failure', async () => {
+    const ack = vi.fn();
+    const error = vi.fn();
+    await logAndAck({ json: () => event, subject: event.type, ack }, { log: vi.fn(), error }, async () => { throw new Error('Telegram delivery failed'); });
+    expect(ack).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Telegram delivery failed'));
+  });
+
+  it('rejects invalid fields used in the notification', () => {
+    expect(() => parseVacancyEvent({ ...event, vacancy: { ...event.vacancy, workFormats: [3] } })).toThrow('Invalid vacancy.workFormats');
+    expect(() => parseVacancyEvent({ ...event, vacancy: { ...event.vacancy, sourceCreatedAt: 'bad' } })).toThrow('Invalid vacancy.sourceCreatedAt');
   });
 
   it('rejects missing or invalid NATS URLs', () => {

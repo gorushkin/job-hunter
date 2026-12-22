@@ -1,0 +1,127 @@
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { ActivationStore } from './activation-store.js';
+import { EventStats } from './event-stats.js';
+import { readTelegramConfig, TelegramVacancyBot } from './telegram-vacancy-bot.service.js';
+import { vacancyMessage } from './vacancy-message.js';
+import type { VacancyEventSummary } from '../vacancy-events/vacancy-event.js';
+
+const event: VacancyEventSummary = {
+  eventId: '00000000-0000-4000-8000-000000000001', type: 'vacancy.discovered', schemaVersion: 1,
+  occurredAt: '2026-12-21T18:00:00.000Z', vacancyId: 'id', title: '<Developer & Co>',
+  externalUrl: 'https://hh.ru/vacancy/123', sourceCreatedAt: '2026-12-21T10:00:00Z',
+  lastChangedAt: '2026-12-21T11:00:00Z', workFormats: ['REMOTE', 'HYBRID'],
+};
+
+describe('Telegram vacancy formatting and statistics', () => {
+  it('uses hh dates and escapes the title and link', () => {
+    const text = vacancyMessage(event);
+    expect(text).toContain('&lt;Developer &amp; Co&gt;');
+    expect(text).toContain('13:00 МСК');
+    expect(text).toContain('14:00 МСК');
+    expect(text).toContain('Удалённо, Гибрид');
+    expect(text).toContain('href="https://hh.ru/vacancy/123"');
+    expect(text).not.toContain('18:00');
+  });
+
+  it('omits absent data and untrusted links', () => {
+    const text = vacancyMessage({ ...event, title: null, externalUrl: 'https://evil.test/vacancy', sourceCreatedAt: null, lastChangedAt: null, workFormats: null });
+    expect(text).toContain('Без названия');
+    expect(text).not.toContain('Создана');
+    expect(text).not.toContain('href=');
+  });
+
+  it('counts event IDs in sliding windows and forgets old entries', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(0);
+      const stats = new EventStats();
+      stats.record(event);
+      stats.record(event);
+      vi.setSystemTime(2 * 60 * 60 * 1000);
+      stats.record({ ...event, eventId: '2', type: 'vacancy.updated' });
+      expect(stats.snapshot()).toEqual([
+        { hours: 1, discovered: 0, updated: 1 },
+        { hours: 6, discovered: 1, updated: 1 },
+        { hours: 24, discovered: 1, updated: 1 },
+      ]);
+      vi.setSystemTime(25 * 60 * 60 * 1000);
+      expect(stats.snapshot()[2]).toEqual({ hours: 24, discovered: 0, updated: 1 });
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('Telegram activation and access', () => {
+  it('persists only the owner chat and ignores it for a new owner', async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'job-hunter-activation-')), 'activation.json');
+    const store = new ActivationStore(path);
+    expect(await store.load(1)).toBeNull();
+    await store.save(1, 1);
+    expect(await store.load(1)).toBe(1);
+    expect(await store.load(2)).toBeNull();
+    await expect(store.save(1, 2)).rejects.toThrow();
+  });
+
+  it('validates required configuration', () => {
+    expect(() => readTelegramConfig({})).toThrow('TELEGRAM_BOT_TOKEN');
+    expect(() => readTelegramConfig({ TELEGRAM_BOT_TOKEN: '123:abc', ADMIN_USER_ID: 'x' })).toThrow('ADMIN_USER_ID');
+    expect(readTelegramConfig({ TELEGRAM_BOT_TOKEN: '123:abc', ADMIN_USER_ID: '1' }).ownerId).toBe(1);
+  });
+
+  it('gates delivery with start and independent switches and counts before start', async () => {
+    const previous = { token: process.env.TELEGRAM_BOT_TOKEN, id: process.env.ADMIN_USER_ID, dir: process.env.DATA_DIR };
+    process.env.TELEGRAM_BOT_TOKEN = '123:abc';
+    process.env.ADMIN_USER_ID = '1';
+    process.env.DATA_DIR = await mkdtemp(join(tmpdir(), 'job-hunter-bot-'));
+    try {
+      const stats = new EventStats();
+      const service = new TelegramVacancyBot(stats);
+      const calls: Array<{ method: string; payload: Record<string, unknown> }> = [];
+      service.bot.api.config.use(async (_prev, method, payload) => {
+        calls.push({ method, payload: payload as Record<string, unknown> });
+        return { ok: true, result: method === 'getMe'
+          ? { id: 123, is_bot: true, first_name: 'Bot', username: 'test_bot', can_join_groups: false, can_read_all_group_messages: false, supports_inline_queries: false }
+          : true } as never;
+      });
+      await service.bot.init();
+      await service.handle(event);
+      expect(stats.snapshot()[0]?.discovered).toBe(1);
+      expect(calls.some((call) => call.method === 'sendMessage')).toBe(false);
+      const message = (id: number, text: string) => ({ update_id: Date.now(), message: {
+        message_id: 1, date: 1, chat: { id, type: 'private' as const, first_name: 'User' },
+        from: { id, is_bot: false, first_name: 'User' }, text,
+        entities: [{ type: 'bot_command' as const, offset: 0, length: text.length }],
+      } });
+      await service.bot.handleUpdate(message(2, '/start'));
+      expect(calls.some((call) => call.method === 'sendMessage' && call.payload.chat_id === 2)).toBe(true);
+      calls.length = 0;
+      await service.bot.handleUpdate({ update_id: 3, callback_query: { id: 'foreign', from: { id: 2, is_bot: false, first_name: 'Other' }, chat_instance: 'x', data: 'toggle:discovered', message: message(2, '').message } });
+      expect(calls.map((call) => call.method)).toEqual(['answerCallbackQuery']);
+      calls.length = 0;
+      await service.bot.handleUpdate(message(1, '/start'));
+      calls.length = 0;
+      await service.handle({ ...event, eventId: '2' });
+      expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1);
+      calls.length = 0;
+      await service.bot.handleUpdate({ update_id: 4, callback_query: { id: 'cb', from: { id: 1, is_bot: false, first_name: 'User' }, chat_instance: 'x', data: 'toggle:updated', message: message(1, '').message } });
+      await service.handle({ ...event, eventId: '3', type: 'vacancy.updated' });
+      expect(calls.some((call) => call.method === 'sendMessage')).toBe(false);
+      expect(stats.snapshot()[0]?.updated).toBe(1);
+      expect(await new ActivationStore(join(process.env.DATA_DIR, 'activation.json')).load(1)).toBe(1);
+      const restarted = new TelegramVacancyBot(new EventStats());
+      vi.spyOn(restarted.bot, 'start').mockResolvedValue();
+      await restarted.onModuleInit();
+      const send = vi.spyOn(restarted.bot.api, 'sendMessage').mockResolvedValue({} as never);
+      await restarted.handle({ ...event, eventId: '4', type: 'vacancy.updated' });
+      expect(send).toHaveBeenCalledOnce();
+      send.mockRejectedValueOnce(new Error('network'));
+      await expect(restarted.handle({ ...event, eventId: '5' })).rejects.toThrow('Telegram delivery failed');
+    } finally {
+      if (previous.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = previous.token;
+      if (previous.id === undefined) delete process.env.ADMIN_USER_ID; else process.env.ADMIN_USER_ID = previous.id;
+      if (previous.dir === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous.dir;
+    }
+  });
+});

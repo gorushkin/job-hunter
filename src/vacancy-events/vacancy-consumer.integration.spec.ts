@@ -26,6 +26,7 @@ describe.skipIf(!url)('vacancy consumer with JetStream', () => {
       await js.publish('vacancy.discovered', JSON.stringify({ marker: 'before' }));
       expect(await ensureVacancyConsumer(manager, stream, durable)).toBe(true);
       expect(await ensureVacancyConsumer(manager, stream, durable)).toBe(false);
+      expect((await manager.consumers.info(stream, durable)).config.max_deliver).toBe(5);
 
       await js.publish('vacancy.discovered', JSON.stringify({ marker: 'first' }));
       await js.publish('vacancy.updated', JSON.stringify({ marker: 'second' }));
@@ -62,7 +63,7 @@ describe.skipIf(!url)('vacancy consumer with JetStream', () => {
     await manager.streams.delete(stream);
     const entries: string[] = [];
     const logSpy = vi.spyOn(Logger.prototype, 'log').mockImplementation((message: unknown) => { entries.push(String(message)); });
-    const service = new VacancyConsumerService();
+    const service = new VacancyConsumerService({ handle: async () => {} } as never);
     try {
       service.onModuleInit();
       await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -73,7 +74,7 @@ describe.skipIf(!url)('vacancy consumer with JetStream', () => {
       expect(entries.some((entry) => entry.includes('Reading VACANCIES'))).toBe(true);
       await jetstream(connection).publish('vacancy.discovered', JSON.stringify({
         eventId: '2c0e2a0e-6f8a-4ed3-9d6e-6a4c7f1d0b2a', type: 'vacancy.discovered', schemaVersion: 1,
-        occurredAt: '2026-12-21T18:00:00.000Z', vacancy: { id: '0f6a1e4a-8c5f-4ef1-9f0e-0d1e7a2b3c4d' },
+        occurredAt: '2026-12-21T18:00:00.000Z', vacancy: { id: '0f6a1e4a-8c5f-4ef1-9f0e-0d1e7a2b3c4d', title: null, externalUrl: 'https://hh.ru/vacancy/123', sourceCreatedAt: null, lastChangedAt: null, workFormats: null },
       }));
       for (let attempt = 0; attempt < 40 && !entries.some((entry) => entry.includes('2c0e2a0e')); attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 100));

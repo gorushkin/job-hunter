@@ -64,6 +64,8 @@ jobs:
       WORK_DIR: ${{ vars.WORK_DIR }}
       APP_NETWORK: ${{ vars.APP_NETWORK }}
       NATS_URL: ${{ vars.NATS_URL }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      ADMIN_USER_ID: ${{ vars.ADMIN_USER_ID }}
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -72,7 +74,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in SSH_HOST SSH_USER SSH_KNOWN_HOSTS WORK_DIR APP_NETWORK NATS_URL SSH_PRIVATE_KEY GHCR_TOKEN; do
+          for name in SSH_HOST SSH_USER SSH_KNOWN_HOSTS WORK_DIR APP_NETWORK NATS_URL TELEGRAM_BOT_TOKEN ADMIN_USER_ID SSH_PRIVATE_KEY GHCR_TOKEN; do
             if [[ -z "${!name:-}" ]]; then
               echo "Missing deployment setting: $name" >&2
               exit 1
@@ -84,6 +86,8 @@ jobs:
           [[ "$APP_NETWORK" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]
           [[ "$NATS_URL" =~ ^(nats|tls):// ]]
           [[ "$NATS_URL" != *$'\n'* && "$NATS_URL" != *"'"* ]]
+          [[ "$TELEGRAM_BOT_TOKEN" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]]
+          [[ "$ADMIN_USER_ID" =~ ^[1-9][0-9]*$ ]]
       - name: Deploy exact image to VPS
         shell: bash
         run: |
@@ -98,7 +102,7 @@ jobs:
           chmod 600 "$key_file"
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$hosts_file"
           chmod 600 "$hosts_file"
-          printf "APP_NETWORK='%s'\nNATS_URL='%s'\nJOB_HUNTER_IMAGE='%s'\n" "$APP_NETWORK" "$NATS_URL" "$IMAGE" > "$env_file"
+          printf "APP_NETWORK='%s'\nNATS_URL='%s'\nJOB_HUNTER_IMAGE='%s'\nTELEGRAM_BOT_TOKEN='%s'\nADMIN_USER_ID='%s'\n" "$APP_NETWORK" "$NATS_URL" "$IMAGE" "$TELEGRAM_BOT_TOKEN" "$ADMIN_USER_ID" > "$env_file"
           chmod 600 "$env_file"
 
           ssh_options=(-i "$key_file" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o IdentitiesOnly=yes)
