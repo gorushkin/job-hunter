@@ -1,0 +1,22 @@
+name: job-hunter-prod
+
+services:
+  job-hunter:
+    image: ${JOB_HUNTER_IMAGE:?Set JOB_HUNTER_IMAGE}
+    environment:
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+      PORT: 3000
+    networks:
+      - app
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+networks:
+  app:
+    name: ${APP_NETWORK:-timeweeb}
+    external: true

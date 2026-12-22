@@ -35,6 +35,28 @@
 
 Запись в лог сейчас только проверяет работу потребителя. Подтверждённые события `job-hunter` не сохраняет; Telegram и админка пока не подключены. Повторная доставка после сбоя между записью в лог и подтверждением может дать повторную строку с тем же `eventId`.
 
+## Контейнер и развёртывание
+
+Production-образ собирается из исходников и lockfile в [Dockerfile](Dockerfile). Отдельный [Compose-проект](compose.prod.yaml) запускает один сервис `job-hunter` в существующей сети `timeweeb` и подключается к NATS Collector по `nats://nats:4222`. База данных, миграции и отдельный NATS этому сервису пока не нужны. HTTP-порт не публикуется на VPS; `job-hunter.gorushkinlab.ru` остаётся заглушкой proxy. Внутренний `/health` проверяет только работу NestJS, а не соединение с NATS.
+
+Push в `master` запускает [workflow](.github/workflows/deploy.yml): сборку, unit- и HTTP-тесты, публикацию `ghcr.io/gorushkin/job-hunter:<sha>` в GHCR и SSH-деплой на VPS. Для отдельного репозитория `job-hunter` задайте в GitHub Actions:
+
+| Тип | Имя | Значение |
+| --- | --- | --- |
+| Variable | `SSH_HOST` | Адрес того же VPS, где запущен Collector |
+| Variable | `SSH_USER` | Пользователь с доступом к Docker без `sudo` |
+| Variable | `SSH_KNOWN_HOSTS` | Проверенная строка ключа SSH-хоста |
+| Variable | `WORK_DIR` | Абсолютный каталог приложений на VPS, например `/opt/apps` |
+| Variable | `APP_NETWORK` | `timeweeb` |
+| Variable | `NATS_URL` | `nats://nats:4222` |
+| Secret | `SSH_PRIVATE_KEY` | Приватный ключ для указанного пользователя |
+
+Встроенный `GITHUB_TOKEN` публикует образ и передаётся по SSH для `docker login` на VPS. Деплой хранит файлы в `$WORK_DIR/job-hunter`: `.env` с правами `0600`, `compose.prod.yaml`, `deploy.sh` и `.image` с текущим тегом. [Скрипт](scripts/deploy.sh) скачивает новый образ, пересоздаёт только `job-hunter` и ждёт healthy-состояния. При неуспехе он восстанавливает прежние образ и окружение; на первом выпуске откат невозможен. После успешного выпуска предыдущий образ остаётся в локальном Docker cache VPS, но новая версия становится текущей.
+
+Перед первым выпуском убедитесь, что Docker Compose доступен, сеть `timeweeb` существует, NATS Collector работает и SSH-пользователь может скачать пакет GHCR. Тот же стек можно проверить вручную из опубликованного образа: скопируйте [.env.prod.example](.env.prod.example) в `.env.prod`, замените тег образа и запустите `docker compose --env-file .env.prod -f compose.prod.yaml up -d --wait`. Для остановки используйте `docker compose --env-file .env.prod -f compose.prod.yaml down` — это не затрагивает стек Collector.
+
+После первого запуска проверьте `docker compose -f compose.prod.yaml ps` в каталоге `$WORK_DIR/job-hunter` и запись `Reading VACANCIES through job-hunter-vacancies` в логах сервиса. Затем создайте **новую** вакансию в Collector и проверьте её `eventId` в логах `job-hunter` и подтверждение у durable consumer `job-hunter-vacancies` через NATS CLI, подключённый к сети `timeweeb`. Первый запуск consumer использует `DeliverPolicy.New`, поэтому вакансии, опубликованные до его создания, не появятся в логе. При следующих запусках тот же consumer продолжит чтение с сохранённой позиции.
+
 Интеграционный тест удаляет тестовый stream, поэтому запускайте его **только с отдельным одноразовым NATS**, например:
 
 ```bash

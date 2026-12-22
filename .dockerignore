@@ -1,0 +1,14 @@
+node_modules
+dist
+coverage
+.pnpm-store
+.git
+.github
+.agents
+openspec
+test
+*.tsbuildinfo
+.env
+.env.*
+!.env.prod.example
+*.log

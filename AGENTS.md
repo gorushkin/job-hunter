@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## OpenSpec
+
+When archiving an OpenSpec change, always sync its delta specs into the main specs first. Keep incomplete tasks marked as incomplete and report them in the archive summary.
+
 ## NestJS
 
 This app's version of NestJS is likely newer than what you know. https://docs.nestjs.com/llms.txt indexes its documentation, with a markdown page per chapter.
