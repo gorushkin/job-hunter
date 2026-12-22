@@ -25,6 +25,24 @@
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
 
+## Потребитель событий вакансий
+
+`job-hunter` читает новые события `vacancy.discovered` и `vacancy.updated` из NATS JetStream stream `VACANCIES`. При первом запуске создаётся durable consumer `job-hunter-vacancies` с политикой `New`: ранее опубликованные события он пропускает. При перезапуске то же имя продолжает чтение с сохранённой позиции.
+
+Для запуска нужен `NATS_URL` (например, `nats://127.0.0.1:4222` при локальном NATS из `job-collector`). Запустите Collector с NATS, затем `NATS_URL=nats://127.0.0.1:4222 pnpm start:dev`. Если stream ещё не создан, потребитель будет повторять подключение. После появления записи `Reading VACANCIES through job-hunter-vacancies` создайте новую вакансию в Collector. В логе `job-hunter` появятся `eventId`, `type`, `vacancyId`, `occurredAt` и `subject`.
+
+Проверить подтверждения можно командой `nats consumer info VACANCIES job-hunter-vacancies` с подключением к тому же серверу NATS: после обработки `num_ack_pending` должен вернуться к нулю. Перезапустите `job-hunter`, создайте ещё одну вакансию и убедитесь, что новое событие появляется в логе, а уже подтверждённое не повторяется. NATS CLI при необходимости запускается отдельно; приложение от него не зависит.
+
+Запись в лог сейчас только проверяет работу потребителя. Подтверждённые события `job-hunter` не сохраняет; Telegram и админка пока не подключены. Повторная доставка после сбоя между записью в лог и подтверждением может дать повторную строку с тем же `eventId`.
+
+Интеграционный тест удаляет тестовый stream, поэтому запускайте его **только с отдельным одноразовым NATS**, например:
+
+```bash
+docker run --rm -d --name job-hunter-test-nats -p 127.0.0.1:4333:4222 nats:2.10-alpine -js
+NATS_TEST_ISOLATED=1 NATS_URL=nats://127.0.0.1:4333 pnpm test:stream
+docker stop job-hunter-test-nats
+```
+
 ## Project setup
 
 ```bash
