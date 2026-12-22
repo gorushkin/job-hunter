@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { ActivationStore } from './activation-store.js';
 import { EventStats } from './event-stats.js';
+import { MessageJournal } from './message-journal.js';
 import { readTelegramConfig, TelegramVacancyBot } from './telegram-vacancy-bot.service.js';
 import { vacancyMessage } from './vacancy-message.js';
 import type { VacancyEventSummary } from '../vacancy-events/vacancy-event.js';
@@ -134,6 +135,119 @@ describe('Telegram activation and access', () => {
       expect(send).toHaveBeenCalledOnce();
       send.mockRejectedValueOnce(new Error('network'));
       await expect(restarted.handle({ ...event, eventId: '5' }, new Date(Date.now() + 1_000))).rejects.toThrow('Telegram delivery failed');
+    } finally {
+      if (previous.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = previous.token;
+      if (previous.id === undefined) delete process.env.ADMIN_USER_ID; else process.env.ADMIN_USER_ID = previous.id;
+      if (previous.dir === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous.dir;
+    }
+  });
+});
+
+describe('Telegram chat clearing', () => {
+  it('deletes tracked chat messages after restart without resetting delivery or statistics', async () => {
+    const previous = { token: process.env.TELEGRAM_BOT_TOKEN, id: process.env.ADMIN_USER_ID, dir: process.env.DATA_DIR };
+    process.env.TELEGRAM_BOT_TOKEN = '123:abc';
+    process.env.ADMIN_USER_ID = '1';
+    process.env.DATA_DIR = await mkdtemp(join(tmpdir(), 'job-hunter-clear-'));
+    try {
+      let nextMessageId = 100;
+      const calls: Array<{ method: string; payload: Record<string, unknown> }> = [];
+      const setup = async (service: TelegramVacancyBot) => {
+        service.bot.api.config.use(async (_prev, method, payload) => {
+          calls.push({ method, payload: payload as Record<string, unknown> });
+          const result = method === 'getMe'
+            ? { id: 123, is_bot: true, first_name: 'Bot', username: 'test_bot', can_join_groups: false, can_read_all_group_messages: false, supports_inline_queries: false }
+            : method === 'sendMessage'
+              ? { message_id: nextMessageId++, date: Math.floor(Date.now() / 1000), chat: { id: 1, type: 'private' } }
+              : true;
+          return { ok: true, result } as never;
+        });
+        await service.bot.init();
+      };
+      const message = (id: number, messageId: number, text: string) => ({ update_id: messageId, message: {
+        message_id: messageId, date: Math.floor(Date.now() / 1000),
+        chat: { id, type: 'private' as const, first_name: 'User' },
+        from: { id, is_bot: false, first_name: 'User' }, text,
+        entities: [{ type: 'bot_command' as const, offset: 0, length: text.length }],
+      } });
+      const callback = (userId: number, data: string, messageId = 100) => ({
+        update_id: nextMessageId++, callback_query: {
+          id: `cb-${nextMessageId}`, from: { id: userId, is_bot: false, first_name: 'User' },
+          chat_instance: 'x', data,
+          message: { ...message(1, messageId, '').message, from: { id: 123, is_bot: true, first_name: 'Bot' } },
+        },
+      });
+      const stats = new EventStats();
+      const service = new TelegramVacancyBot(stats);
+      await setup(service);
+      await service.bot.handleUpdate(message(2, 20, '/start'));
+      await service.bot.handleUpdate(message(1, 10, '/start'));
+      const menu = calls.find((call) => call.method === 'sendMessage' && call.payload.chat_id === 1);
+      expect(JSON.stringify(menu?.payload.reply_markup)).toContain('Очистить чат');
+      await service.bot.handleUpdate(message(1, 11, '/stats'));
+      await service.handle({ ...event, eventId: 'clear-event' }, new Date(Date.now() + 1000));
+      expect(stats.snapshot()[0]?.discovered).toBe(1);
+      calls.length = 0;
+      await service.bot.handleUpdate(callback(2, 'clear-chat'));
+      expect(calls.map((call) => call.method)).toEqual(['answerCallbackQuery']);
+
+      const restarted = new TelegramVacancyBot(stats);
+      await setup(restarted);
+      vi.spyOn(restarted.bot, 'start').mockResolvedValue();
+      await restarted.onModuleInit();
+      await restarted.bot.handleUpdate(callback(1, 'toggle:updated'));
+      calls.length = 0;
+      await restarted.bot.handleUpdate(callback(1, 'clear-chat'));
+      expect(calls[0]?.method).toBe('answerCallbackQuery');
+      expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(0);
+      const deleted = calls.filter((call) => call.method === 'deleteMessages')
+        .flatMap((call) => call.payload.message_ids as number[]);
+      expect(deleted).toEqual(expect.arrayContaining([10, 11, 100, 101, 102]));
+      expect(deleted).not.toContain(20);
+      expect(stats.snapshot()[0]?.discovered).toBe(1);
+      calls.length = 0;
+      await restarted.handle({ ...event, eventId: 'updated-after-clear', type: 'vacancy.updated' }, new Date(Date.now() + 1000));
+      expect(calls.some((call) => call.method === 'sendMessage')).toBe(false);
+      expect(stats.snapshot()[0]?.updated).toBe(1);
+      await restarted.handle({ ...event, eventId: 'after-clear' }, new Date(Date.now() + 1000));
+      expect(calls.some((call) => call.method === 'sendMessage')).toBe(true);
+      await restarted.bot.handleUpdate(message(1, 12, '/start'));
+      expect(calls.some((call) => call.method === 'sendMessage' && JSON.stringify(call.payload.reply_markup)?.includes('Очистить чат'))).toBe(true);
+    } finally {
+      if (previous.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = previous.token;
+      if (previous.id === undefined) delete process.env.ADMIN_USER_ID; else process.env.ADMIN_USER_ID = previous.id;
+      if (previous.dir === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous.dir;
+    }
+  });
+
+  it('continues past failed deletions and retains transient failures for retry', async () => {
+    const previous = { token: process.env.TELEGRAM_BOT_TOKEN, id: process.env.ADMIN_USER_ID, dir: process.env.DATA_DIR };
+    process.env.TELEGRAM_BOT_TOKEN = '123:abc';
+    process.env.ADMIN_USER_ID = '1';
+    process.env.DATA_DIR = await mkdtemp(join(tmpdir(), 'job-hunter-clear-errors-'));
+    try {
+      const journal = new MessageJournal(join(process.env.DATA_DIR, 'messages.json'), 1);
+      await Promise.all([1, 2, 3].map((id) => journal.record(id, Date.now())));
+      const service = new TelegramVacancyBot(new EventStats());
+      const attempted: number[] = [];
+      service.bot.api.config.use(async (_prev, method, payload) => {
+        if (method === 'getMe') return { ok: true, result: { id: 123, is_bot: true, first_name: 'Bot', username: 'test_bot', can_join_groups: false, can_read_all_group_messages: false, supports_inline_queries: false } } as never;
+        if (method === 'deleteMessages') throw new Error('batch failed');
+        if (method === 'deleteMessage') {
+          const id = (payload as { message_id: number }).message_id;
+          attempted.push(id);
+          if (id === 2) throw new Error('temporary failure');
+          if (id === 3) return { ok: false, error_code: 400, description: 'Bad Request: message cannot be deleted' } as never;
+        }
+        return { ok: true, result: true } as never;
+      });
+      await service.bot.init();
+      await service.bot.handleUpdate({ update_id: 50, callback_query: {
+        id: 'clear', from: { id: 1, is_bot: false, first_name: 'User' }, chat_instance: 'x', data: 'clear-chat',
+        message: { message_id: 4, date: Math.floor(Date.now() / 1000), chat: { id: 1, type: 'private', first_name: 'User' }, from: { id: 123, is_bot: true, first_name: 'Bot' } },
+      } });
+      expect(attempted).toEqual([1, 2, 3, 4]);
+      expect((await new MessageJournal(join(process.env.DATA_DIR, 'messages.json'), 1).snapshot()).map(({ messageId }) => messageId)).toEqual([2]);
     } finally {
       if (previous.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = previous.token;
       if (previous.id === undefined) delete process.env.ADMIN_USER_ID; else process.env.ADMIN_USER_ID = previous.id;
