@@ -19,6 +19,8 @@ const event: VacancyEventSummary = {
 describe('Telegram vacancy formatting and statistics', () => {
   it('uses hh dates and escapes the title and link', () => {
     const text = vacancyMessage(event);
+    expect(text.split('\n')[0]).toBe('<b>Новая вакансия Удалённо, Гибрид</b>');
+    expect(text).not.toContain('Формат:');
     expect(text).toContain('&lt;Developer &amp; Co&gt;');
     expect(text).toContain('13:00 МСК');
     expect(text).toContain('14:00 МСК');
@@ -29,9 +31,17 @@ describe('Telegram vacancy formatting and statistics', () => {
 
   it('omits absent data and untrusted links', () => {
     const text = vacancyMessage({ ...event, title: null, externalUrl: 'https://evil.test/vacancy', sourceCreatedAt: null, lastChangedAt: null, workFormats: null });
+    expect(text.split('\n')[0]).toBe('<b>Новая вакансия</b>');
     expect(text).toContain('Без названия');
     expect(text).not.toContain('Создана');
     expect(text).not.toContain('href=');
+  });
+
+  it('places an updated vacancy format on the first line', () => {
+    const text = vacancyMessage({ ...event, type: 'vacancy.updated', workFormats: ['HYBRID'] });
+    expect(text.split('\n')[0]).toBe('<b>Обновлена вакансия Гибрид</b>');
+    expect(text.split('\n')[1]).toBe('&lt;Developer &amp; Co&gt;');
+    expect(text).not.toContain('Формат:');
   });
 
   it('counts event IDs in sliding windows and forgets old entries', () => {
@@ -119,6 +129,10 @@ describe('Telegram activation and access', () => {
       calls.length = 0;
       await service.handle({ ...event, eventId: '2' }, new Date(Date.now() + 1_000));
       expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1);
+      expect(calls.find((call) => call.method === 'sendMessage')?.payload).toMatchObject({
+        parse_mode: 'HTML', link_preview_options: { is_disabled: true },
+        text: expect.stringContaining('<a href="https://hh.ru/vacancy/123">Открыть на hh</a>'),
+      });
       calls.length = 0;
       await service.bot.handleUpdate({ update_id: 4, callback_query: { id: 'cb', from: { id: 1, is_bot: false, first_name: 'User' }, chat_instance: 'x', data: 'toggle:updated', message: message(1, '').message } });
       await service.handle({ ...event, eventId: '3', type: 'vacancy.updated' }, new Date(Date.now() + 1_000));

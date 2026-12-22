@@ -23,11 +23,12 @@ function hhUrl(value: string): string | null {
 }
 
 export function vacancyMessage(event: VacancyEventSummary): string {
-  const lines = [event.type === 'vacancy.discovered' ? '<b>Новая вакансия</b>' : '<b>Обновлена вакансия</b>'];
+  const heading = event.type === 'vacancy.discovered' ? 'Новая вакансия' : 'Обновлена вакансия';
+  const formats = event.workFormats?.map((item) => formatLabels[item] ?? item).join(', ');
+  const lines = [`<b>${heading}${formats ? ` ${escape(formats)}` : ''}</b>`];
   lines.push(escape(event.title || 'Без названия'));
   if (event.sourceCreatedAt) lines.push(`Создана на hh: ${date(event.sourceCreatedAt)}`);
   if (event.lastChangedAt) lines.push(`Изменена на hh: ${date(event.lastChangedAt)}`);
-  if (event.workFormats?.length) lines.push(`Формат: ${escape(event.workFormats.map((item) => formatLabels[item] ?? item).join(', '))}`);
   const url = hhUrl(event.externalUrl);
   if (url) lines.push(`<a href="${escape(url)}">Открыть на hh</a>`);
   return lines.join('\n');
