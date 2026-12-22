@@ -23,13 +23,14 @@ describe('vacancy event handling', () => {
     const message = {
       json: () => event,
       subject: event.type,
+      time: new Date('2026-12-21T18:00:01.000Z'),
       ack: () => { calls.push('ack'); },
     };
     const logger = {
       log: (value: string) => { calls.push('log'); expect(value).toContain(event.eventId); expect(value).not.toContain('Developer'); },
       error: vi.fn(),
     };
-    await logAndAck(message, logger, async () => { calls.push('send'); });
+    await logAndAck(message, logger, async (_event, publishedAt) => { expect(publishedAt).toEqual(message.time); calls.push('send'); });
     expect(calls).toEqual(['log', 'send', 'ack']);
     expect(logger.error).not.toHaveBeenCalled();
   });
@@ -37,7 +38,7 @@ describe('vacancy event handling', () => {
   it('does not acknowledge malformed messages', async () => {
     const ack = vi.fn();
     const error = vi.fn();
-    await logAndAck({ json: () => ({ ...event, schemaVersion: 2 }), subject: event.type, ack }, { log: vi.fn(), error });
+    await logAndAck({ json: () => ({ ...event, schemaVersion: 2 }), subject: event.type, time: new Date(), ack }, { log: vi.fn(), error });
     expect(ack).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledWith(expect.stringContaining('Unsupported schemaVersion'));
   });
@@ -45,7 +46,7 @@ describe('vacancy event handling', () => {
   it('does not acknowledge a Telegram failure', async () => {
     const ack = vi.fn();
     const error = vi.fn();
-    await logAndAck({ json: () => event, subject: event.type, ack }, { log: vi.fn(), error }, async () => { throw new Error('Telegram delivery failed'); });
+    await logAndAck({ json: () => event, subject: event.type, time: new Date(), ack }, { log: vi.fn(), error }, async () => { throw new Error('Telegram delivery failed'); });
     expect(ack).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledWith(expect.stringContaining('Telegram delivery failed'));
   });

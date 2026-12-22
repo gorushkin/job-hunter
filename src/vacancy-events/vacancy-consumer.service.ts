@@ -51,9 +51,9 @@ export function readNatsUrl(value: string | undefined): string {
 }
 
 export async function logAndAck(
-  message: Pick<JsMsg, 'json' | 'subject' | 'ack'>,
+  message: Pick<JsMsg, 'json' | 'subject' | 'ack' | 'time'>,
   logger: Pick<Logger, 'log' | 'error'>,
-  handle: (event: ReturnType<typeof parseVacancyEvent>) => Promise<void> = async () => {},
+  handle: (event: ReturnType<typeof parseVacancyEvent>, publishedAt: Date) => Promise<void> = async () => {},
 ): Promise<void> {
   try {
     const event = parseVacancyEvent(message.json<unknown>());
@@ -65,7 +65,7 @@ export async function logAndAck(
       occurredAt: event.occurredAt,
       subject: message.subject,
     }));
-    await handle(event);
+    await handle(event, message.time);
     message.ack();
   } catch (error) {
     logger.error(`Vacancy event rejected: ${error instanceof Error ? error.message : String(error)}`);
@@ -140,7 +140,7 @@ export class VacancyConsumerService implements OnModuleInit, OnModuleDestroy {
     this.messages = messages;
     for await (const message of messages) {
       if (!this.running) break;
-      await logAndAck(message, this.logger, (event) => this.telegram.handle(event));
+      await logAndAck(message, this.logger, (event, publishedAt) => this.telegram.handle(event, publishedAt));
     }
   }
 

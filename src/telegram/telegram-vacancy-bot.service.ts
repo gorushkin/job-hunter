@@ -2,7 +2,7 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@ne
 import { Bot, InlineKeyboard } from 'grammy';
 import { join } from 'node:path';
 import type { VacancyEventSummary } from '../vacancy-events/vacancy-event.js';
-import { ActivationStore } from './activation-store.js';
+import { ActivationStore, type Activation } from './activation-store.js';
 import { EventStats } from './event-stats.js';
 import { vacancyMessage } from './vacancy-message.js';
 
@@ -22,7 +22,7 @@ export class TelegramVacancyBot implements OnModuleInit, OnModuleDestroy {
   private readonly config = readTelegramConfig(process.env);
   private readonly store = new ActivationStore(join(this.config.dataDir, 'activation.json'));
   readonly bot = new Bot(this.config.token, { client: { timeoutSeconds: 60 } });
-  private chatId: number | null = null;
+  private activation: Activation | null = null;
   private discovered = true;
   private updated = true;
   private polling: Promise<void> | null = null;
@@ -37,8 +37,7 @@ export class TelegramVacancyBot implements OnModuleInit, OnModuleDestroy {
       await next();
     });
     this.bot.command('start', async (ctx) => {
-      await this.store.save(this.config.ownerId, ctx.chat.id);
-      this.chatId = ctx.chat.id;
+      if (this.activation === null) this.activation = await this.store.save(this.config.ownerId, ctx.chat.id);
       await this.bot.api.setMyCommands([
         { command: 'start', description: 'Меню' },
         { command: 'settings', description: 'Настройки уведомлений' },
@@ -63,7 +62,7 @@ export class TelegramVacancyBot implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
-    this.chatId = await this.store.load(this.config.ownerId);
+    this.activation = await this.store.load(this.config.ownerId);
     this.polling = this.bot.start().catch(() => this.logger.error('Telegram polling stopped unexpectedly'));
   }
 
@@ -72,11 +71,12 @@ export class TelegramVacancyBot implements OnModuleInit, OnModuleDestroy {
     await this.polling;
   }
 
-  async handle(event: VacancyEventSummary): Promise<void> {
+  async handle(event: VacancyEventSummary, publishedAt: Date): Promise<void> {
     this.stats.record(event);
-    if (this.chatId === null || (event.type === 'vacancy.discovered' ? !this.discovered : !this.updated)) return;
+    if (this.activation === null || publishedAt.getTime() <= this.activation.activatedAt ||
+      (event.type === 'vacancy.discovered' ? !this.discovered : !this.updated)) return;
     try {
-      await this.bot.api.sendMessage(this.chatId, vacancyMessage(event), { parse_mode: 'HTML' });
+      await this.bot.api.sendMessage(this.activation.chatId, vacancyMessage(event), { parse_mode: 'HTML' });
     } catch {
       throw new Error('Telegram delivery failed');
     }

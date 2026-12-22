@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -59,9 +59,17 @@ describe('Telegram activation and access', () => {
     const store = new ActivationStore(path);
     expect(await store.load(1)).toBeNull();
     await store.save(1, 1);
-    expect(await store.load(1)).toBe(1);
+    expect(await store.load(1)).toMatchObject({ chatId: 1, activatedAt: expect.any(Number) });
     expect(await store.load(2)).toBeNull();
     await expect(store.save(1, 2)).rejects.toThrow();
+  });
+
+  it('uses the file timestamp for activation files written by the previous version', async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'job-hunter-legacy-')), 'activation.json');
+    await writeFile(path, JSON.stringify({ ownerId: 1, chatId: 1 }));
+    const activation = await new ActivationStore(path).load(1);
+    expect(activation?.chatId).toBe(1);
+    expect(activation?.activatedAt).toBeCloseTo((await stat(path)).mtimeMs, 0);
   });
 
   it('validates required configuration', () => {
@@ -86,7 +94,7 @@ describe('Telegram activation and access', () => {
           : true } as never;
       });
       await service.bot.init();
-      await service.handle(event);
+      await service.handle(event, new Date());
       expect(stats.snapshot()[0]?.discovered).toBe(1);
       expect(calls.some((call) => call.method === 'sendMessage')).toBe(false);
       const message = (id: number, text: string) => ({ update_id: Date.now(), message: {
@@ -101,23 +109,31 @@ describe('Telegram activation and access', () => {
       expect(calls.map((call) => call.method)).toEqual(['answerCallbackQuery']);
       calls.length = 0;
       await service.bot.handleUpdate(message(1, '/start'));
+      const activation = await new ActivationStore(join(process.env.DATA_DIR, 'activation.json')).load(1);
+      await service.bot.handleUpdate(message(1, '/start'));
+      expect(await new ActivationStore(join(process.env.DATA_DIR, 'activation.json')).load(1)).toEqual(activation);
       calls.length = 0;
-      await service.handle({ ...event, eventId: '2' });
+      await service.handle({ ...event, eventId: 'queued-before-start' }, new Date(Date.now() - 60_000));
+      expect(calls.some((call) => call.method === 'sendMessage')).toBe(false);
+      calls.length = 0;
+      await service.handle({ ...event, eventId: '2' }, new Date(Date.now() + 1_000));
       expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1);
       calls.length = 0;
       await service.bot.handleUpdate({ update_id: 4, callback_query: { id: 'cb', from: { id: 1, is_bot: false, first_name: 'User' }, chat_instance: 'x', data: 'toggle:updated', message: message(1, '').message } });
-      await service.handle({ ...event, eventId: '3', type: 'vacancy.updated' });
+      await service.handle({ ...event, eventId: '3', type: 'vacancy.updated' }, new Date(Date.now() + 1_000));
       expect(calls.some((call) => call.method === 'sendMessage')).toBe(false);
       expect(stats.snapshot()[0]?.updated).toBe(1);
-      expect(await new ActivationStore(join(process.env.DATA_DIR, 'activation.json')).load(1)).toBe(1);
+      expect(await new ActivationStore(join(process.env.DATA_DIR, 'activation.json')).load(1)).toMatchObject({ chatId: 1, activatedAt: expect.any(Number) });
       const restarted = new TelegramVacancyBot(new EventStats());
       vi.spyOn(restarted.bot, 'start').mockResolvedValue();
       await restarted.onModuleInit();
       const send = vi.spyOn(restarted.bot.api, 'sendMessage').mockResolvedValue({} as never);
-      await restarted.handle({ ...event, eventId: '4', type: 'vacancy.updated' });
+      await restarted.handle({ ...event, eventId: 'old-after-restart' }, new Date(Date.now() - 60_000));
+      expect(send).not.toHaveBeenCalled();
+      await restarted.handle({ ...event, eventId: '4', type: 'vacancy.updated' }, new Date(Date.now() + 1_000));
       expect(send).toHaveBeenCalledOnce();
       send.mockRejectedValueOnce(new Error('network'));
-      await expect(restarted.handle({ ...event, eventId: '5' })).rejects.toThrow('Telegram delivery failed');
+      await expect(restarted.handle({ ...event, eventId: '5' }, new Date(Date.now() + 1_000))).rejects.toThrow('Telegram delivery failed');
     } finally {
       if (previous.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = previous.token;
       if (previous.id === undefined) delete process.env.ADMIN_USER_ID; else process.env.ADMIN_USER_ID = previous.id;
