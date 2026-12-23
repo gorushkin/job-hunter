@@ -19,20 +19,20 @@ const event: VacancyEventSummary = {
 describe('Telegram vacancy formatting and statistics', () => {
   it('uses hh dates and escapes the title and link', () => {
     const text = vacancyMessage(event);
-    expect(text.split('\n')[0]).toBe('<b>Новая вакансия Удалённо, Гибрид</b>');
-    expect(text).not.toContain('Формат:');
-    expect(text).toContain('&lt;Developer &amp; Co&gt;');
-    expect(text).toContain('13:00 МСК');
-    expect(text).toContain('14:00 МСК');
-    expect(text).toContain('Удалённо, Гибрид');
-    expect(text).toContain('href="https://hh.ru/vacancy/123"');
+    expect(text.split('\n')[0]).toBe('<b>Новая вакансия Удалённая</b>');
+    expect(text.split('\n')[1]).toBe('<a href="https://hh.ru/vacancy/123">&lt;Developer &amp; Co&gt;</a>');
+    expect(text).toContain('Создана: 21.12.2026, 13:00');
+    expect(text).toContain('Изменена: 21.12.2026, 14:00');
+    expect(text).not.toContain('на hh');
+    expect(text).not.toContain('МСК');
+    expect(text).not.toContain('Открыть на hh');
     expect(text).not.toContain('18:00');
   });
 
   it('omits absent data and untrusted links', () => {
     const text = vacancyMessage({ ...event, title: null, externalUrl: 'https://evil.test/vacancy', sourceCreatedAt: null, lastChangedAt: null, workFormats: null });
     expect(text.split('\n')[0]).toBe('<b>Новая вакансия</b>');
-    expect(text).toContain('Без названия');
+    expect(text.split('\n')[1]).toBe('Без названия');
     expect(text).not.toContain('Создана');
     expect(text).not.toContain('href=');
   });
@@ -40,8 +40,18 @@ describe('Telegram vacancy formatting and statistics', () => {
   it('places an updated vacancy format on the first line', () => {
     const text = vacancyMessage({ ...event, type: 'vacancy.updated', workFormats: ['HYBRID'] });
     expect(text.split('\n')[0]).toBe('<b>Обновлена вакансия Гибрид</b>');
-    expect(text.split('\n')[1]).toBe('&lt;Developer &amp; Co&gt;');
+    expect(text.split('\n')[1]).toBe('<a href="https://hh.ru/vacancy/123">&lt;Developer &amp; Co&gt;</a>');
     expect(text).not.toContain('Формат:');
+  });
+
+  it.each([
+    [['ON_SITE', 'FIELD_WORK', 'HYBRID', 'REMOTE'], 'Удалённая'],
+    [['FIELD_WORK', 'ON_SITE', 'HYBRID'], 'Гибрид'],
+    [['FIELD_WORK', 'ON_SITE'], 'Офис'],
+    [['FIELD_WORK'], 'Другое'],
+    [['UNKNOWN'], 'Другое'],
+  ])('selects the highest priority format from %j', (workFormats, format) => {
+    expect(vacancyMessage({ ...event, workFormats }).split('\n')[0]).toBe(`<b>Новая вакансия ${format}</b>`);
   });
 
   it('counts event IDs in sliding windows and forgets old entries', () => {
@@ -131,7 +141,7 @@ describe('Telegram activation and access', () => {
       expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1);
       expect(calls.find((call) => call.method === 'sendMessage')?.payload).toMatchObject({
         parse_mode: 'HTML', link_preview_options: { is_disabled: true },
-        text: expect.stringContaining('<a href="https://hh.ru/vacancy/123">Открыть на hh</a>'),
+        text: expect.stringContaining('<a href="https://hh.ru/vacancy/123">&lt;Developer &amp; Co&gt;</a>'),
       });
       calls.length = 0;
       await service.bot.handleUpdate({ update_id: 4, callback_query: { id: 'cb', from: { id: 1, is_bot: false, first_name: 'User' }, chat_instance: 'x', data: 'toggle:updated', message: message(1, '').message } });

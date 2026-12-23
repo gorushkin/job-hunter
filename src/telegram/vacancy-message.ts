@@ -4,15 +4,19 @@ const escape = (value: string): string => value.replace(/[&<>"']/g, (char) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[char]!);
 
-const formatLabels: Record<string, string> = {
-  REMOTE: 'Удалённо', ON_SITE: 'На месте', HYBRID: 'Гибрид', FIELD_WORK: 'Разъездная работа',
-};
+function workFormat(formats: string[] | null): string | null {
+  if (!formats?.length) return null;
+  if (formats.includes('REMOTE')) return 'Удалённая';
+  if (formats.includes('HYBRID')) return 'Гибрид';
+  if (formats.includes('ON_SITE')) return 'Офис';
+  return 'Другое';
+}
 
 function date(value: string): string {
   return new Intl.DateTimeFormat('ru-RU', {
     timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).format(new Date(value)) + ' МСК';
+  }).format(new Date(value));
 }
 
 function hhUrl(value: string): string | null {
@@ -24,12 +28,12 @@ function hhUrl(value: string): string | null {
 
 export function vacancyMessage(event: VacancyEventSummary): string {
   const heading = event.type === 'vacancy.discovered' ? 'Новая вакансия' : 'Обновлена вакансия';
-  const formats = event.workFormats?.map((item) => formatLabels[item] ?? item).join(', ');
-  const lines = [`<b>${heading}${formats ? ` ${escape(formats)}` : ''}</b>`];
-  lines.push(escape(event.title || 'Без названия'));
-  if (event.sourceCreatedAt) lines.push(`Создана на hh: ${date(event.sourceCreatedAt)}`);
-  if (event.lastChangedAt) lines.push(`Изменена на hh: ${date(event.lastChangedAt)}`);
+  const format = workFormat(event.workFormats);
+  const lines = [`<b>${heading}${format ? ` ${format}` : ''}</b>`];
+  const title = escape(event.title || 'Без названия');
   const url = hhUrl(event.externalUrl);
-  if (url) lines.push(`<a href="${escape(url)}">Открыть на hh</a>`);
+  lines.push(url ? `<a href="${escape(url)}">${title}</a>` : title);
+  if (event.sourceCreatedAt) lines.push(`Создана: ${date(event.sourceCreatedAt)}`);
+  if (event.lastChangedAt) lines.push(`Изменена: ${date(event.lastChangedAt)}`);
   return lines.join('\n');
 }
