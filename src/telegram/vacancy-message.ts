@@ -27,12 +27,13 @@ function hhUrl(value: string): string | null {
 }
 
 export function vacancyMessage(event: VacancyEventSummary): string {
-  const heading = event.type === 'vacancy.discovered' ? '🟥 NEW' : '🟩 UPD';
+  const novelty = event.type === 'vacancy.discovered' ? '🟩' : '🟥';
+  const heading = event.type === 'vacancy.discovered' ? 'NEW' : 'UPDATED';
   const format = workFormat(event.workFormats);
+  const fit = format === 'Удалённая' ? '🟩' : '🟥';
   const place = (format === 'Гибрид' || format === 'Офис') && event.location?.trim()
     ? ` · ${escape(event.location.trim())}` : '';
-  const formatLabel = format ? ` · ${format === 'Удалённая' ? '🟥 ' : ''}${format}` : '';
-  const lines = [`<b>${heading}${formatLabel}${place}</b>`];
+  const lines = [`<b>${novelty}${fit} ${heading} · ${format ?? 'Формат не указан'}${place}</b>`];
   const title = escape(event.title || 'Без названия');
   const url = hhUrl(event.externalUrl);
   lines.push(`<b>${url ? `<a href="${escape(url)}">${title}</a>` : title}</b>`);
