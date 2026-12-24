@@ -161,6 +161,7 @@ describe('Telegram activation and access', () => {
       await service.bot.handleUpdate(message(1, '/start'));
       const activation = await new ActivationStore(join(process.env.DATA_DIR, 'activation.json')).load(1);
       await service.bot.handleUpdate(message(1, '/start'));
+      expect(calls.find((call) => call.method === 'setMyCommands')?.payload.commands).toContainEqual({ command: 'clean', description: 'Очистить чат' });
       expect(await new ActivationStore(join(process.env.DATA_DIR, 'activation.json')).load(1)).toEqual(activation);
       calls.length = 0;
       await service.handle({ ...event, eventId: 'queued-before-start' }, new Date(Date.now() - 60_000));
@@ -180,7 +181,9 @@ describe('Telegram activation and access', () => {
       expect(await new ActivationStore(join(process.env.DATA_DIR, 'activation.json')).load(1)).toMatchObject({ chatId: 1, activatedAt: expect.any(Number) });
       const restarted = new TelegramVacancyBot(new EventStats());
       vi.spyOn(restarted.bot, 'start').mockResolvedValue();
+      vi.spyOn(restarted.bot.api, 'setMyCommands').mockResolvedValue(true);
       await restarted.onModuleInit();
+      expect(restarted.bot.api.setMyCommands).toHaveBeenCalledWith(expect.arrayContaining([{ command: 'clean', description: 'Очистить чат' }]), { scope: { type: 'chat', chat_id: 1 } });
       const send = vi.spyOn(restarted.bot.api, 'sendMessage').mockResolvedValue({} as never);
       await restarted.handle({ ...event, eventId: 'old-after-restart' }, new Date(Date.now() - 60_000));
       expect(send).not.toHaveBeenCalled();
@@ -236,26 +239,27 @@ describe('Telegram chat clearing', () => {
       await service.bot.handleUpdate(message(2, 20, '/start'));
       await service.bot.handleUpdate(message(1, 10, '/start'));
       const menu = calls.find((call) => call.method === 'sendMessage' && call.payload.chat_id === 1);
-      expect(JSON.stringify(menu?.payload.reply_markup)).toContain('Очистить чат');
+      expect(JSON.stringify(menu?.payload.reply_markup)).not.toContain('Очистить чат');
+      expect(calls.find((call) => call.method === 'setMyCommands')?.payload.commands).toContainEqual({ command: 'clean', description: 'Очистить чат' });
       await service.bot.handleUpdate(message(1, 11, '/stats'));
       await service.handle({ ...event, eventId: 'clear-event' }, new Date(Date.now() + 1000));
       expect(stats.snapshot()[0]?.discovered).toBe(1);
       calls.length = 0;
-      await service.bot.handleUpdate(callback(2, 'clear-chat'));
-      expect(calls.map((call) => call.method)).toEqual(['answerCallbackQuery']);
+      await service.bot.handleUpdate(message(2, 20, '/clean'));
+      expect(calls.map((call) => call.method)).toEqual(['sendMessage']);
 
       const restarted = new TelegramVacancyBot(stats);
       await setup(restarted);
       vi.spyOn(restarted.bot, 'start').mockResolvedValue();
       await restarted.onModuleInit();
+      expect(calls.findLast((call) => call.method === 'setMyCommands')?.payload.commands).toContainEqual({ command: 'clean', description: 'Очистить чат' });
       await restarted.bot.handleUpdate(callback(1, 'toggle:updated'));
       calls.length = 0;
-      await restarted.bot.handleUpdate(callback(1, 'clear-chat'));
-      expect(calls[0]?.method).toBe('answerCallbackQuery');
+      await restarted.bot.handleUpdate(message(1, 12, '/clean'));
       expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(0);
       const deleted = calls.filter((call) => call.method === 'deleteMessages')
         .flatMap((call) => call.payload.message_ids as number[]);
-      expect(deleted).toEqual(expect.arrayContaining([10, 11, 100, 101, 102]));
+      expect(deleted).toEqual(expect.arrayContaining([10, 11, 12, 100, 101, 102]));
       expect(deleted).not.toContain(20);
       expect(stats.snapshot()[0]?.discovered).toBe(1);
       calls.length = 0;
@@ -264,8 +268,8 @@ describe('Telegram chat clearing', () => {
       expect(stats.snapshot()[0]?.updated).toBe(1);
       await restarted.handle({ ...event, eventId: 'after-clear' }, new Date(Date.now() + 1000));
       expect(calls.some((call) => call.method === 'sendMessage')).toBe(true);
-      await restarted.bot.handleUpdate(message(1, 12, '/start'));
-      expect(calls.some((call) => call.method === 'sendMessage' && JSON.stringify(call.payload.reply_markup)?.includes('Очистить чат'))).toBe(true);
+      await restarted.bot.handleUpdate(message(1, 13, '/start'));
+      expect(calls.some((call) => call.method === 'sendMessage' && JSON.stringify(call.payload.reply_markup)?.includes('Настройки'))).toBe(true);
     } finally {
       if (previous.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = previous.token;
       if (previous.id === undefined) delete process.env.ADMIN_USER_ID; else process.env.ADMIN_USER_ID = previous.id;
@@ -295,9 +299,10 @@ describe('Telegram chat clearing', () => {
         return { ok: true, result: true } as never;
       });
       await service.bot.init();
-      await service.bot.handleUpdate({ update_id: 50, callback_query: {
-        id: 'clear', from: { id: 1, is_bot: false, first_name: 'User' }, chat_instance: 'x', data: 'clear-chat',
-        message: { message_id: 4, date: Math.floor(Date.now() / 1000), chat: { id: 1, type: 'private', first_name: 'User' }, from: { id: 123, is_bot: true, first_name: 'Bot' } },
+      await service.bot.handleUpdate({ update_id: 50, message: {
+        message_id: 4, date: Math.floor(Date.now() / 1000), chat: { id: 1, type: 'private', first_name: 'User' },
+        from: { id: 1, is_bot: false, first_name: 'User' }, text: '/clean',
+        entities: [{ type: 'bot_command', offset: 0, length: 6 }],
       } });
       expect(attempted).toEqual([1, 2, 3, 4]);
       expect((await new MessageJournal(join(process.env.DATA_DIR, 'messages.json'), 1).snapshot()).map(({ messageId }) => messageId)).toEqual([2]);

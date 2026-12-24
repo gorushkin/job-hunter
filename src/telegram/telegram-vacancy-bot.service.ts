@@ -43,15 +43,12 @@ export class TelegramVacancyBot implements OnModuleInit, OnModuleDestroy {
     });
     this.bot.command('start', async (ctx) => {
       if (this.activation === null) this.activation = await this.store.save(this.config.ownerId, ctx.chat.id);
-      await this.bot.api.setMyCommands([
-        { command: 'start', description: 'Меню' },
-        { command: 'settings', description: 'Настройки уведомлений' },
-        { command: 'stats', description: 'Статистика событий' },
-      ], { scope: { type: 'chat', chat_id: ctx.chat.id } });
-      await this.trackSent(await ctx.reply('Рассылка вакансий включена.', { reply_markup: new InlineKeyboard().text('Настройки', 'settings').text('Статистика', 'stats').row().text('Очистить чат', 'clear-chat') }));
+      await this.setOwnerCommands();
+      await this.trackSent(await ctx.reply('Рассылка вакансий включена.', { reply_markup: new InlineKeyboard().text('Настройки', 'settings').text('Статистика', 'stats') }));
     });
     this.bot.command('settings', async (ctx) => { await this.trackSent(await ctx.reply(this.settingsText(), { reply_markup: this.settingsKeyboard() })); });
     this.bot.command('stats', async (ctx) => { await this.trackSent(await ctx.reply(this.statsText())); });
+    this.bot.command('clean', async () => { await this.clearChat(); });
     this.bot.callbackQuery('settings', async (ctx) => {
       await ctx.answerCallbackQuery();
       await this.trackSent(await ctx.reply(this.settingsText(), { reply_markup: this.settingsKeyboard() }));
@@ -72,6 +69,10 @@ export class TelegramVacancyBot implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     this.activation = await this.store.load(this.config.ownerId);
+    if (this.activation !== null) {
+      try { await this.setOwnerCommands(); }
+      catch (error) { this.logger.warn(`Telegram commands update failed: ${error instanceof Error ? error.message : String(error)}`); }
+    }
     this.polling = this.bot.start().catch(() => this.logger.error('Telegram polling stopped unexpectedly'));
   }
 
@@ -114,6 +115,15 @@ export class TelegramVacancyBot implements OnModuleInit, OnModuleDestroy {
     if (Number.isSafeInteger(message.message_id) && Number.isFinite(message.date)) {
       await this.journal.record(message.message_id, message.date * 1000);
     }
+  }
+
+  private async setOwnerCommands(): Promise<void> {
+    await this.bot.api.setMyCommands([
+      { command: 'start', description: 'Меню' },
+      { command: 'settings', description: 'Настройки уведомлений' },
+      { command: 'stats', description: 'Статистика событий' },
+      { command: 'clean', description: 'Очистить чат' },
+    ], { scope: { type: 'chat', chat_id: this.config.ownerId } });
   }
 
   private async clearChat(): Promise<void> {
