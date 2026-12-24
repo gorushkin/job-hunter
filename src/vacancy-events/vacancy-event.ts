@@ -5,6 +5,8 @@ export type VacancyEventSummary = {
   occurredAt: string;
   vacancyId: string;
   title: string | null;
+  employerName: string | null;
+  location: string | null;
   externalUrl: string;
   sourceCreatedAt: string | null;
   lastChangedAt: string | null;
@@ -54,6 +56,8 @@ export function parseVacancyEvent(value: unknown): VacancyEventSummary {
     occurredAt: event.occurredAt,
     vacancyId: vacancy.id as string,
     title: nullableText(vacancy.title, 'title'),
+    employerName: nullableText(vacancy.employerName, 'employerName'),
+    location: nullableText(vacancy.location, 'location'),
     externalUrl: vacancy.externalUrl,
     sourceCreatedAt: nullableDate(vacancy.sourceCreatedAt, 'sourceCreatedAt'),
     lastChangedAt: nullableDate(vacancy.lastChangedAt, 'lastChangedAt'),

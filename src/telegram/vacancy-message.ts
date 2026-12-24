@@ -27,13 +27,19 @@ function hhUrl(value: string): string | null {
 }
 
 export function vacancyMessage(event: VacancyEventSummary): string {
-  const heading = event.type === 'vacancy.discovered' ? 'Новая вакансия' : 'Обновлена вакансия';
+  const heading = event.type === 'vacancy.discovered' ? '🟥 NEW' : '🟩 UPD';
   const format = workFormat(event.workFormats);
-  const lines = [`<b>${heading}${format ? ` ${format}` : ''}</b>`];
+  const place = (format === 'Гибрид' || format === 'Офис') && event.location?.trim()
+    ? ` · ${escape(event.location.trim())}` : '';
+  const formatLabel = format ? ` · ${format === 'Удалённая' ? '🟥 ' : ''}${format}` : '';
+  const lines = [`<p><b>${heading}${formatLabel}${place}</b></p>`];
   const title = escape(event.title || 'Без названия');
   const url = hhUrl(event.externalUrl);
-  lines.push(url ? `<a href="${escape(url)}">${title}</a>` : title);
-  if (event.sourceCreatedAt) lines.push(`Создана: ${date(event.sourceCreatedAt)}`);
-  if (event.lastChangedAt) lines.push(`Изменена: ${date(event.lastChangedAt)}`);
+  lines.push(`<h4>${url ? `<a href="${escape(url)}">${title}</a>` : title}</h4>`);
+  const details: string[] = [];
+  if (event.employerName?.trim()) details.push(escape(event.employerName.trim()));
+  if (event.sourceCreatedAt) details.push(`Создана: ${date(event.sourceCreatedAt)}`);
+  if (event.lastChangedAt) details.push(`Изменена: ${date(event.lastChangedAt)}`);
+  if (details.length) lines.push(`<p>${details.join('<br/>')}</p>`);
   return lines.join('\n');
 }

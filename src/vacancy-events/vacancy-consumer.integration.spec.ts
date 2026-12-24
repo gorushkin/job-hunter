@@ -74,7 +74,7 @@ describe.skipIf(!url)('vacancy consumer with JetStream', () => {
       expect(entries.some((entry) => entry.includes('Reading VACANCIES'))).toBe(true);
       await jetstream(connection).publish('vacancy.discovered', JSON.stringify({
         eventId: '2c0e2a0e-6f8a-4ed3-9d6e-6a4c7f1d0b2a', type: 'vacancy.discovered', schemaVersion: 1,
-        occurredAt: '2026-12-21T18:00:00.000Z', vacancy: { id: '0f6a1e4a-8c5f-4ef1-9f0e-0d1e7a2b3c4d', title: null, externalUrl: 'https://hh.ru/vacancy/123', sourceCreatedAt: null, lastChangedAt: null, workFormats: null },
+        occurredAt: '2026-12-21T18:00:00.000Z', vacancy: { id: '0f6a1e4a-8c5f-4ef1-9f0e-0d1e7a2b3c4d', title: null, employerName: null, location: null, externalUrl: 'https://hh.ru/vacancy/123', sourceCreatedAt: null, lastChangedAt: null, workFormats: null },
       }));
       for (let attempt = 0; attempt < 40 && !entries.some((entry) => entry.includes('2c0e2a0e')); attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 100));
