@@ -20,7 +20,7 @@ const event: VacancyEventSummary = {
 describe('Telegram vacancy formatting and statistics', () => {
   it('uses hh dates and escapes the title and link', () => {
     const text = vacancyMessage(event);
-    expect(text.split('\n')[0]).toBe('<b>🟩🟩 NEW · Удалённая</b>');
+    expect(text.split('\n')[0]).toBe('<b>🟥🟥 NEW · Удалённая</b>');
     expect(text.split('\n')[1]).toBe('<b><a href="https://hh.ru/vacancy/123">&lt;Developer &amp; Co&gt;</a></b>');
     expect(text.split('\n')[2]).toBe('Acme');
     expect(text).toContain('Создана: 21.12.2026, 13:00');
@@ -33,7 +33,7 @@ describe('Telegram vacancy formatting and statistics', () => {
 
   it('omits absent data and untrusted links', () => {
     const text = vacancyMessage({ ...event, title: null, employerName: null, location: null, externalUrl: 'https://evil.test/vacancy', sourceCreatedAt: null, lastChangedAt: null, workFormats: null });
-    expect(text.split('\n')[0]).toBe('<b>🟩🟥 NEW · Формат не указан</b>');
+    expect(text.split('\n')[0]).toBe('<b>🟥🟩 NEW · Формат не указан</b>');
     expect(text.split('\n')[1]).toBe('<b>Без названия</b>');
     expect(text.split('\n')).toHaveLength(2);
     expect(text).not.toContain('Создана');
@@ -42,15 +42,15 @@ describe('Telegram vacancy formatting and statistics', () => {
 
   it('places an updated vacancy format on the first line', () => {
     const text = vacancyMessage({ ...event, type: 'vacancy.updated', workFormats: ['HYBRID'] });
-    expect(text.split('\n')[0]).toBe('<b>🟥🟥 UPDATED · Гибрид · Москва</b>');
+    expect(text.split('\n')[0]).toBe('<b>🟩🟩 UPDATED · Гибрид · Москва</b>');
     expect(text.split('\n')[1]).toBe('<b><a href="https://hh.ru/vacancy/123">&lt;Developer &amp; Co&gt;</a></b>');
     expect(text).not.toContain('Формат:');
   });
 
-  it('escapes the employer and location and shows location only for hybrid and office', () => {
+  it('escapes the employer and location and omits location for remote work', () => {
     const fields = { employerName: '<Acme & Co>', location: '<Москва & область>' };
     const hybrid = vacancyMessage({ ...event, ...fields, workFormats: ['HYBRID'] });
-    expect(hybrid.split('\n')[0]).toBe('<b>🟩🟥 NEW · Гибрид · &lt;Москва &amp; область&gt;</b>');
+    expect(hybrid.split('\n')[0]).toBe('<b>🟥🟩 NEW · Гибрид · &lt;Москва &amp; область&gt;</b>');
     expect(hybrid.split('\n')[2]).toBe('&lt;Acme &amp; Co&gt;');
     expect(vacancyMessage({ ...event, ...fields, workFormats: ['ON_SITE'] }).split('\n')[0]).toContain('Офис · &lt;Москва &amp; область&gt;');
     expect(vacancyMessage({ ...event, ...fields, workFormats: ['REMOTE'] }).split('\n')[0]).not.toContain('Москва');
@@ -63,20 +63,24 @@ describe('Telegram vacancy formatting and statistics', () => {
     [['FIELD_WORK'], 'Другое'],
     [['UNKNOWN'], 'Другое'],
   ])('selects the highest priority format from %j', (workFormats, format) => {
-    expect(vacancyMessage({ ...event, workFormats, location: null }).split('\n')[0]).toBe(`<b>🟩${format === 'Удалённая' ? '🟩' : '🟥'} NEW · ${format}</b>`);
+    expect(vacancyMessage({ ...event, workFormats, location: null }).split('\n')[0]).toBe(`<b>🟥${format === 'Удалённая' ? '🟥' : '🟩'} NEW · ${format}</b>`);
   });
 
   it.each([
-    ['vacancy.discovered', ['REMOTE'], '<b>🟩🟩 NEW · Удалённая</b>'],
-    ['vacancy.discovered', ['ON_SITE'], '<b>🟩🟥 NEW · Офис · Москва</b>'],
-    ['vacancy.updated', ['REMOTE'], '<b>🟥🟩 UPDATED · Удалённая</b>'],
-    ['vacancy.updated', ['ON_SITE'], '<b>🟥🟥 UPDATED · Офис · Москва</b>'],
+    ['vacancy.discovered', ['REMOTE'], '<b>🟥🟥 NEW · Удалённая</b>'],
+    ['vacancy.discovered', ['ON_SITE'], '<b>🟥🟩 NEW · Офис · Москва</b>'],
+    ['vacancy.updated', ['REMOTE'], '<b>🟩🟥 UPDATED · Удалённая</b>'],
+    ['vacancy.updated', ['ON_SITE'], '<b>🟩🟩 UPDATED · Офис · Москва</b>'],
   ] as const)('scores novelty and work format separately for %s and %j', (type, workFormats, heading) => {
     expect(vacancyMessage({ ...event, type, workFormats: [...workFormats] }).split('\n')[0]).toBe(heading);
   });
 
-  it('marks a missing work format as unsuitable without inventing a format', () => {
-    expect(vacancyMessage({ ...event, workFormats: [] }).split('\n')[0]).toBe('<b>🟩🟥 NEW · Формат не указан</b>');
+  it.each([null, []])('shows location for missing non-remote formats (%j)', (workFormats) => {
+    expect(vacancyMessage({ ...event, workFormats }).split('\n')[0]).toBe('<b>🟥🟩 NEW · Формат не указан · Москва</b>');
+  });
+
+  it('shows location for an unknown non-remote format', () => {
+    expect(vacancyMessage({ ...event, workFormats: ['UNKNOWN'] }).split('\n')[0]).toBe('<b>🟥🟩 NEW · Другое · Москва</b>');
   });
 
   it('counts event IDs in sliding windows and forgets old entries', () => {
@@ -166,7 +170,7 @@ describe('Telegram activation and access', () => {
       expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1);
       expect(calls.find((call) => call.method === 'sendMessage')?.payload).toMatchObject({
         parse_mode: 'HTML', link_preview_options: { is_disabled: true },
-        text: expect.stringContaining('<b>🟩🟩 NEW · Удалённая</b>\n<b><a href="https://hh.ru/vacancy/123">&lt;Developer &amp; Co&gt;</a></b>'),
+        text: expect.stringContaining('<b>🟥🟥 NEW · Удалённая</b>\n<b><a href="https://hh.ru/vacancy/123">&lt;Developer &amp; Co&gt;</a></b>'),
       });
       calls.length = 0;
       await service.bot.handleUpdate({ update_id: 4, callback_query: { id: 'cb', from: { id: 1, is_bot: false, first_name: 'User' }, chat_instance: 'x', data: 'toggle:updated', message: message(1, '').message } });
