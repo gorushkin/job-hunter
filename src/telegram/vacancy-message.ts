@@ -32,14 +32,12 @@ export function vacancyMessage(event: VacancyEventSummary): string {
   const place = (format === 'Гибрид' || format === 'Офис') && event.location?.trim()
     ? ` · ${escape(event.location.trim())}` : '';
   const formatLabel = format ? ` · ${format === 'Удалённая' ? '🟥 ' : ''}${format}` : '';
-  const lines = [`<p><b>${heading}${formatLabel}${place}</b></p>`];
+  const lines = [`<b>${heading}${formatLabel}${place}</b>`];
   const title = escape(event.title || 'Без названия');
   const url = hhUrl(event.externalUrl);
-  lines.push(`<h4>${url ? `<a href="${escape(url)}">${title}</a>` : title}</h4>`);
-  const details: string[] = [];
-  if (event.employerName?.trim()) details.push(escape(event.employerName.trim()));
-  if (event.sourceCreatedAt) details.push(`Создана: ${date(event.sourceCreatedAt)}`);
-  if (event.lastChangedAt) details.push(`Изменена: ${date(event.lastChangedAt)}`);
-  if (details.length) lines.push(`<p>${details.join('<br/>')}</p>`);
+  lines.push(`<b>${url ? `<a href="${escape(url)}">${title}</a>` : title}</b>`);
+  if (event.employerName?.trim()) lines.push(escape(event.employerName.trim()));
+  if (event.sourceCreatedAt) lines.push(`Создана: ${date(event.sourceCreatedAt)}`);
+  if (event.lastChangedAt) lines.push(`Изменена: ${date(event.lastChangedAt)}`);
   return lines.join('\n');
 }

@@ -85,7 +85,9 @@ export class TelegramVacancyBot implements OnModuleInit, OnModuleDestroy {
     if (this.activation === null || publishedAt.getTime() <= this.activation.activatedAt ||
       (event.type === 'vacancy.discovered' ? !this.discovered : !this.updated)) return;
     try {
-      await this.trackSent(await this.bot.api.sendRichMessage(this.activation.chatId, { html: vacancyMessage(event) }));
+      await this.trackSent(await this.bot.api.sendMessage(this.activation.chatId, vacancyMessage(event), {
+        parse_mode: 'HTML', link_preview_options: { is_disabled: true },
+      }));
     } catch {
       throw new Error('Telegram delivery failed');
     }

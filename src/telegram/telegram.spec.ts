@@ -20,9 +20,9 @@ const event: VacancyEventSummary = {
 describe('Telegram vacancy formatting and statistics', () => {
   it('uses hh dates and escapes the title and link', () => {
     const text = vacancyMessage(event);
-    expect(text.split('\n')[0]).toBe('<p><b>🟥 NEW · 🟥 Удалённая</b></p>');
-    expect(text.split('\n')[1]).toBe('<h4><a href="https://hh.ru/vacancy/123">&lt;Developer &amp; Co&gt;</a></h4>');
-    expect(text.split('\n')[2]).toBe('<p>Acme<br/>Создана: 21.12.2026, 13:00<br/>Изменена: 21.12.2026, 14:00</p>');
+    expect(text.split('\n')[0]).toBe('<b>🟥 NEW · 🟥 Удалённая</b>');
+    expect(text.split('\n')[1]).toBe('<b><a href="https://hh.ru/vacancy/123">&lt;Developer &amp; Co&gt;</a></b>');
+    expect(text.split('\n')[2]).toBe('Acme');
     expect(text).toContain('Создана: 21.12.2026, 13:00');
     expect(text).toContain('Изменена: 21.12.2026, 14:00');
     expect(text).not.toContain('на hh');
@@ -33,8 +33,8 @@ describe('Telegram vacancy formatting and statistics', () => {
 
   it('omits absent data and untrusted links', () => {
     const text = vacancyMessage({ ...event, title: null, employerName: null, location: null, externalUrl: 'https://evil.test/vacancy', sourceCreatedAt: null, lastChangedAt: null, workFormats: null });
-    expect(text.split('\n')[0]).toBe('<p><b>🟥 NEW</b></p>');
-    expect(text.split('\n')[1]).toBe('<h4>Без названия</h4>');
+    expect(text.split('\n')[0]).toBe('<b>🟥 NEW</b>');
+    expect(text.split('\n')[1]).toBe('<b>Без названия</b>');
     expect(text.split('\n')).toHaveLength(2);
     expect(text).not.toContain('Создана');
     expect(text).not.toContain('href=');
@@ -42,16 +42,16 @@ describe('Telegram vacancy formatting and statistics', () => {
 
   it('places an updated vacancy format on the first line', () => {
     const text = vacancyMessage({ ...event, type: 'vacancy.updated', workFormats: ['HYBRID'] });
-    expect(text.split('\n')[0]).toBe('<p><b>🟩 UPD · Гибрид · Москва</b></p>');
-    expect(text.split('\n')[1]).toBe('<h4><a href="https://hh.ru/vacancy/123">&lt;Developer &amp; Co&gt;</a></h4>');
+    expect(text.split('\n')[0]).toBe('<b>🟩 UPD · Гибрид · Москва</b>');
+    expect(text.split('\n')[1]).toBe('<b><a href="https://hh.ru/vacancy/123">&lt;Developer &amp; Co&gt;</a></b>');
     expect(text).not.toContain('Формат:');
   });
 
   it('escapes the employer and location and shows location only for hybrid and office', () => {
     const fields = { employerName: '<Acme & Co>', location: '<Москва & область>' };
     const hybrid = vacancyMessage({ ...event, ...fields, workFormats: ['HYBRID'] });
-    expect(hybrid.split('\n')[0]).toBe('<p><b>🟥 NEW · Гибрид · &lt;Москва &amp; область&gt;</b></p>');
-    expect(hybrid.split('\n')[2]).toContain('&lt;Acme &amp; Co&gt;');
+    expect(hybrid.split('\n')[0]).toBe('<b>🟥 NEW · Гибрид · &lt;Москва &amp; область&gt;</b>');
+    expect(hybrid.split('\n')[2]).toBe('&lt;Acme &amp; Co&gt;');
     expect(vacancyMessage({ ...event, ...fields, workFormats: ['ON_SITE'] }).split('\n')[0]).toContain('Офис · &lt;Москва &amp; область&gt;');
     expect(vacancyMessage({ ...event, ...fields, workFormats: ['REMOTE'] }).split('\n')[0]).not.toContain('Москва');
   });
@@ -63,7 +63,7 @@ describe('Telegram vacancy formatting and statistics', () => {
     [['FIELD_WORK'], 'Другое'],
     [['UNKNOWN'], 'Другое'],
   ])('selects the highest priority format from %j', (workFormats, format) => {
-    expect(vacancyMessage({ ...event, workFormats, location: null }).split('\n')[0]).toBe(`<p><b>🟥 NEW · ${format === 'Удалённая' ? '🟥 ' : ''}${format}</b></p>`);
+    expect(vacancyMessage({ ...event, workFormats, location: null }).split('\n')[0]).toBe(`<b>🟥 NEW · ${format === 'Удалённая' ? '🟥 ' : ''}${format}</b>`);
   });
 
   it('counts event IDs in sliding windows and forgets old entries', () => {
@@ -129,7 +129,7 @@ describe('Telegram activation and access', () => {
       await service.bot.init();
       await service.handle(event, new Date());
       expect(stats.snapshot()[0]?.discovered).toBe(1);
-      expect(calls.some((call) => call.method === 'sendRichMessage')).toBe(false);
+      expect(calls.some((call) => call.method === 'sendMessage')).toBe(false);
       const message = (id: number, text: string) => ({ update_id: Date.now(), message: {
         message_id: 1, date: 1, chat: { id, type: 'private' as const, first_name: 'User' },
         from: { id, is_bot: false, first_name: 'User' }, text,
@@ -147,23 +147,24 @@ describe('Telegram activation and access', () => {
       expect(await new ActivationStore(join(process.env.DATA_DIR, 'activation.json')).load(1)).toEqual(activation);
       calls.length = 0;
       await service.handle({ ...event, eventId: 'queued-before-start' }, new Date(Date.now() - 60_000));
-      expect(calls.some((call) => call.method === 'sendRichMessage')).toBe(false);
+      expect(calls.some((call) => call.method === 'sendMessage')).toBe(false);
       calls.length = 0;
       await service.handle({ ...event, eventId: '2' }, new Date(Date.now() + 1_000));
-      expect(calls.filter((call) => call.method === 'sendRichMessage')).toHaveLength(1);
-      expect(calls.find((call) => call.method === 'sendRichMessage')?.payload).toMatchObject({
-        rich_message: { html: expect.stringContaining('<p><b>🟥 NEW · 🟥 Удалённая</b></p>\n<h4><a href="https://hh.ru/vacancy/123">&lt;Developer &amp; Co&gt;</a></h4>') },
+      expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1);
+      expect(calls.find((call) => call.method === 'sendMessage')?.payload).toMatchObject({
+        parse_mode: 'HTML', link_preview_options: { is_disabled: true },
+        text: expect.stringContaining('<b>🟥 NEW · 🟥 Удалённая</b>\n<b><a href="https://hh.ru/vacancy/123">&lt;Developer &amp; Co&gt;</a></b>'),
       });
       calls.length = 0;
       await service.bot.handleUpdate({ update_id: 4, callback_query: { id: 'cb', from: { id: 1, is_bot: false, first_name: 'User' }, chat_instance: 'x', data: 'toggle:updated', message: message(1, '').message } });
       await service.handle({ ...event, eventId: '3', type: 'vacancy.updated' }, new Date(Date.now() + 1_000));
-      expect(calls.some((call) => call.method === 'sendRichMessage')).toBe(false);
+      expect(calls.some((call) => call.method === 'sendMessage')).toBe(false);
       expect(stats.snapshot()[0]?.updated).toBe(1);
       expect(await new ActivationStore(join(process.env.DATA_DIR, 'activation.json')).load(1)).toMatchObject({ chatId: 1, activatedAt: expect.any(Number) });
       const restarted = new TelegramVacancyBot(new EventStats());
       vi.spyOn(restarted.bot, 'start').mockResolvedValue();
       await restarted.onModuleInit();
-      const send = vi.spyOn(restarted.bot.api, 'sendRichMessage').mockResolvedValue({} as never);
+      const send = vi.spyOn(restarted.bot.api, 'sendMessage').mockResolvedValue({} as never);
       await restarted.handle({ ...event, eventId: 'old-after-restart' }, new Date(Date.now() - 60_000));
       expect(send).not.toHaveBeenCalled();
       await restarted.handle({ ...event, eventId: '4', type: 'vacancy.updated' }, new Date(Date.now() + 1_000));
@@ -192,7 +193,7 @@ describe('Telegram chat clearing', () => {
           calls.push({ method, payload: payload as Record<string, unknown> });
           const result = method === 'getMe'
             ? { id: 123, is_bot: true, first_name: 'Bot', username: 'test_bot', can_join_groups: false, can_read_all_group_messages: false, supports_inline_queries: false }
-            : method === 'sendMessage' || method === 'sendRichMessage'
+            : method === 'sendMessage'
               ? { message_id: nextMessageId++, date: Math.floor(Date.now() / 1000), chat: { id: 1, type: 'private' } }
               : true;
           return { ok: true, result } as never;
@@ -235,7 +236,6 @@ describe('Telegram chat clearing', () => {
       await restarted.bot.handleUpdate(callback(1, 'clear-chat'));
       expect(calls[0]?.method).toBe('answerCallbackQuery');
       expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(0);
-      expect(calls.filter((call) => call.method === 'sendRichMessage')).toHaveLength(0);
       const deleted = calls.filter((call) => call.method === 'deleteMessages')
         .flatMap((call) => call.payload.message_ids as number[]);
       expect(deleted).toEqual(expect.arrayContaining([10, 11, 100, 101, 102]));
@@ -243,10 +243,10 @@ describe('Telegram chat clearing', () => {
       expect(stats.snapshot()[0]?.discovered).toBe(1);
       calls.length = 0;
       await restarted.handle({ ...event, eventId: 'updated-after-clear', type: 'vacancy.updated' }, new Date(Date.now() + 1000));
-      expect(calls.some((call) => call.method === 'sendRichMessage')).toBe(false);
+      expect(calls.some((call) => call.method === 'sendMessage')).toBe(false);
       expect(stats.snapshot()[0]?.updated).toBe(1);
       await restarted.handle({ ...event, eventId: 'after-clear' }, new Date(Date.now() + 1000));
-      expect(calls.some((call) => call.method === 'sendRichMessage')).toBe(true);
+      expect(calls.some((call) => call.method === 'sendMessage')).toBe(true);
       await restarted.bot.handleUpdate(message(1, 12, '/start'));
       expect(calls.some((call) => call.method === 'sendMessage' && JSON.stringify(call.payload.reply_markup)?.includes('Очистить чат'))).toBe(true);
     } finally {
